@@ -45,18 +45,24 @@ finePointer.addEventListener("change", resetMagnet);
 motion.addEventListener("change", resetMagnet);
 
 const preview = document.querySelector(".project-preview");
+const previewStage = preview.querySelector(".preview-stage");
 const projects = document.querySelectorAll(".project");
 const viewportPadding = 16;
 const cursorGap = 26;
 let activeProject = null;
 let activeImage = null;
+let pausedProject = null;
 let frame = 0;
 let x = 0;
 let y = 0;
 let targetX = 0;
 let targetY = 0;
+let tiltX = 0;
+let tiltY = 0;
+let targetTiltX = 0;
+let targetTiltY = 0;
 
-function positionPreview(event) {
+function positionPreview(event, row) {
   const width = preview.offsetWidth;
   const height = preview.offsetHeight;
   const fitsOnRight = event.clientX + cursorGap + width <= window.innerWidth - viewportPadding;
@@ -66,19 +72,30 @@ function positionPreview(event) {
 
   targetX = Math.max(viewportPadding, Math.min(left, window.innerWidth - width - viewportPadding));
   targetY = Math.max(viewportPadding, Math.min(top, window.innerHeight - height - viewportPadding));
+
+  const bounds = row.getBoundingClientRect();
+  const horizontal = (event.clientX - bounds.left) / bounds.width - 0.5;
+  const vertical = (event.clientY - bounds.top) / bounds.height - 0.5;
+  targetTiltX = motion.matches ? vertical * -18 : 0;
+  targetTiltY = motion.matches ? horizontal * 24 : 0;
 }
 
 function renderPreview() {
   preview.style.setProperty("--preview-x", `${x}px`);
   preview.style.setProperty("--preview-y", `${y}px`);
+  previewStage.style.setProperty("--preview-tilt-x", `${tiltX}deg`);
+  previewStage.style.setProperty("--preview-tilt-y", `${tiltY}deg`);
 }
 
 function followPointer() {
-  const hasReachedTarget = Math.abs(targetX - x) + Math.abs(targetY - y) < 0.5;
+  const distance = Math.abs(targetX - x) + Math.abs(targetY - y);
+  const angleDifference = Math.abs(targetTiltX - tiltX) + Math.abs(targetTiltY - tiltY);
 
-  if (!motion.matches || hasReachedTarget) {
+  if (!motion.matches || (distance < 0.5 && angleDifference < 0.1)) {
     x = targetX;
     y = targetY;
+    tiltX = targetTiltX;
+    tiltY = targetTiltY;
     renderPreview();
     frame = 0;
     return;
@@ -86,6 +103,8 @@ function followPointer() {
 
   x += (targetX - x) * 0.24;
   y += (targetY - y) * 0.24;
+  tiltX += (targetTiltX - tiltX) * 0.24;
+  tiltY += (targetTiltY - tiltY) * 0.24;
   renderPreview();
   frame = window.requestAnimationFrame(followPointer);
 }
@@ -93,6 +112,7 @@ function followPointer() {
 function hidePreview() {
   preview.classList.remove("is-visible");
   activeProject = null;
+  pausedProject = null;
   if (frame) window.cancelAnimationFrame(frame);
   frame = 0;
 }
@@ -104,9 +124,9 @@ for (const project of projects) {
   image.className = "preview-image";
   image.alt = "";
   image.decoding = "async";
-  preview.append(image);
+  previewStage.append(image);
 
-  row.addEventListener("pointerenter", (event) => {
+  function showPreview(event) {
     if (!desktopPointer.matches || event.pointerType === "touch" || project.open) return;
 
     if (!image.hasAttribute("src")) image.src = illustration.src;
@@ -114,29 +134,43 @@ for (const project of projects) {
     activeImage = image;
     activeImage.classList.add("is-active");
     activeProject = project;
+    pausedProject = null;
 
-    positionPreview(event);
+    positionPreview(event, row);
     x = targetX;
     y = targetY;
+    tiltX = targetTiltX;
+    tiltY = targetTiltY;
     renderPreview();
     preview.classList.add("is-visible");
-  });
+  }
 
+  row.addEventListener("pointerenter", showPreview);
   row.addEventListener("pointermove", (event) => {
+    if (pausedProject === project) {
+      showPreview(event);
+      return;
+    }
     if (activeProject !== project) return;
-    positionPreview(event);
+    positionPreview(event, row);
     if (!frame) frame = window.requestAnimationFrame(followPointer);
   });
 
   for (const event of ["pointerleave", "pointercancel", "click"]) {
     row.addEventListener(event, () => {
-      if (activeProject === project) hidePreview();
+      if (activeProject === project || pausedProject === project) hidePreview();
     });
   }
 }
 
 desktopPointer.addEventListener("change", hidePreview);
-window.addEventListener("scroll", hidePreview, { passive: true });
+motion.addEventListener("change", hidePreview);
+window.addEventListener("scroll", () => {
+  if (!activeProject) return;
+  const project = activeProject;
+  hidePreview();
+  pausedProject = project;
+}, { passive: true });
 window.addEventListener("resize", hidePreview);
 window.addEventListener("blur", hidePreview);
 document.addEventListener("keydown", (event) => {
